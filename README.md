@@ -104,6 +104,11 @@ You need [uv](https://docs.astral.sh/uv/getting-started/installation/) on the
 machine your agent runs on. Put that machine on Windows (or WSL on the same
 machine) if you want the agent to render real pages through Prime.
 
+The toolbox runs on your own machine. Once uv has downloaded the pinned
+dependencies, it makes no network calls, and what it returns goes only to your
+agent, like any other file you share with it. [SECURITY.md](SECURITY.md) and
+[PRIVACY.md](PRIVACY.md) have the details.
+
 **Claude Code:** inside a session, run
 
 ```text
@@ -115,10 +120,35 @@ This installs the Mathcad authoring skill and the worksheet tools. Then just
 ask. The first tool call may take a moment while uv fetches dependencies. To
 work from a clone instead, use `claude --plugin-dir /absolute/path/to/mcdx-toolbox`.
 
-**Any other MCP-capable agent:** from a cloned checkout, install the CLI with
-`uv tool install .` (Python 3.12+), then configure `pymcdx mcp` as a local stdio
-server. Installation is currently from source; no PyPI release is available. It
-provides `build_worksheet`, `generate_worksheet`, `inspect_worksheet`, `import_worksheet`,
+**Claude Desktop, Cursor, VS Code and other MCP clients:** clone this
+repository, then add it as a local stdio server. For Claude Desktop, add this to
+`claude_desktop_config.json` (Settings → Developer → Edit Config):
+
+```json
+{
+  "mcpServers": {
+    "mcdx-toolbox": {
+      "command": "uv",
+      "args": ["run", "--project", "/absolute/path/to/mcdx-toolbox",
+               "--locked", "--no-dev", "pymcdx", "mcp"]
+    }
+  }
+}
+```
+
+Cursor's `mcp.json` takes the same entry. VS Code's `.vscode/mcp.json` calls
+the top-level key `servers` instead of `mcpServers`, and the entry needs
+`"type": "stdio"`.
+
+- Desktop apps may not see your shell's `PATH`. If the server doesn't start,
+  replace `uv` with its full path (`which uv`, or `where uv` on Windows).
+- On Windows, write paths with forward slashes or doubled backslashes, for
+  example `C:/tools/mcdx-toolbox`.
+- Page rendering needs the server running on Windows (or WSL) alongside Prime.
+  Elsewhere, everything except rendering works.
+
+Installation is currently from source; no PyPI release is available. The
+server provides `build_worksheet`, `generate_worksheet`, `inspect_worksheet`, `import_worksheet`,
 `validate_worksheet`, `layout_check`, `layout_preview`, `render_worksheet` and
 `compare_renders`.
 
@@ -142,6 +172,10 @@ See the [workflow reference](skills/mathcad-authoring/references/workflow.md).
 - **Editing existing worksheets isn't lossless.** Some Prime content (for
   example certain programs) can't be converted to text. The agent reports it
   instead of guessing.
+- **Tested with Mathcad Prime 11 Express.** Worksheets are written in the
+  Prime 7 file format, so Prime 7 and later should open them, but other
+  versions aren't tested yet
+  ([#4](https://github.com/scodge-24/mcdx-toolbox/issues/4)).
 - **Mathcad Express** may show watermarks or `= ?` for premium features. The
   agent is taught to tell that apart from a broken file.
 
