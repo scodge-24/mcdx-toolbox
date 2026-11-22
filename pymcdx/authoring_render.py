@@ -83,20 +83,14 @@ class AuthoringBuild:
         return self.layout.estimated_text_geometry
 
 
-@dataclass(frozen=True, slots=True)
-class _RunStyle:
-    token_id: str | None
-    token: StyleToken | None
-
-
 def _style_for(
     style_id: str | None,
     styles: Mapping[str, StyleToken],
-) -> _RunStyle:
+) -> StyleToken | None:
     if style_id is None:
-        return _RunStyle(None, None)
+        return None
     try:
-        return _RunStyle(style_id, styles[style_id])
+        return styles[style_id]
     except KeyError:
         raise RenderError(f"unknown style reference {style_id!r}") from None
 
@@ -129,11 +123,9 @@ def _font_size_pt(style: StyleToken | None, level: int | None = None) -> float:
     return 10.0
 
 
-def _flow_run(text: str, style: _RunStyle, *, level: int | None = None) -> FlowRun:
-    token = style.token
+def _flow_run(text: str, token: StyleToken | None, *, level: int | None = None) -> FlowRun:
     return FlowRun(
         text=text,
-        style=style.token_id,
         font_family=None if token is None else token.font_family,
         font_size=_font_size_pt(token, level) * PX_PER_PT,
         font_weight=None if token is None or not token.bold else "Bold",
@@ -293,7 +285,7 @@ def _text_xaml(
                         # Close the current Paragraph and enter the next one.
                         caret += 2
             elif isinstance(run, InlineMathRun):
-                width, height = _inline_size(run, run_style.token)
+                width, height = _inline_size(run, run_style)
                 inline_specs.append(
                     InlineMathSpec(
                         expression=_with_display_unit(
@@ -309,12 +301,12 @@ def _text_xaml(
                         height=height,
                     )
                 )
-                # The reserved object slot is a one-character Run: one text
-                # symbol plus its two element-boundary symbols.
-                current.append(_flow_run(" ", run_style))
+                # Prime 5, 7, and 11 all reserve each inline-math object slot
+                # with a bare, unstyled one-space Run (three WPF symbols).
+                current.append(FlowRun(" "))
                 caret += 3
         paragraphs.append(close(current))
-    style = block_style.token
+    style = block_style
     xaml = generator.generate_rich_xaml(
         tuple(paragraphs),
         font_family="Arial" if style is None else style.font_family,
@@ -336,8 +328,7 @@ def _contents_xaml(
 ) -> str:
     """A caption and a fixed-width number | heading | page FlowDocument table."""
 
-    body = _style_for(block.style or "body", styles)
-    token = body.token
+    token = _style_for(block.style or "body", styles)
     font_px = _font_size_pt(token) * PX_PER_PT
     caption = FlowParagraph((_flow_run(block.title, _style_for("heading1", styles), level=1),))
     section = etree.fromstring(
@@ -587,11 +578,11 @@ def _add_image(
 ) -> None:
     """A picture centred in its span, with its caption centred beneath it."""
 
-    style = _style_for(block.style or "figure", styles)
+    token = _style_for(block.style or "figure", styles)
     figure = figure_geometry(
         block,
         label,
-        style.token,
+        token,
         span_px=placement.width,
         usable_height_px=result.page.content_height_px - 2.0 * result.page.edge_clearance_px,
     )
@@ -607,10 +598,9 @@ def _add_image(
     )
     if figure.caption is None:
         return
-    token = style.token
     text = "".join(run.text for run in figure.caption.runs if isinstance(run, TextRun))
     xaml = FlowDocumentGenerator().generate_rich_xaml(
-        (FlowParagraph((_flow_run(text, style),), text_alignment="Center"),),
+        (FlowParagraph((_flow_run(text, token),), text_alignment="Center"),),
         font_family="Arial" if token is None else token.font_family,
         font_size=_font_size_pt(token) * PX_PER_PT,
         text_alignment="Center",
@@ -693,7 +683,7 @@ def render_document(
                 else block
             )
             xaml, inline_specs = _text_xaml(drawn, styles)
-            style = _style_for(block.style or _default_style_id(block), styles).token
+            style = _style_for(block.style or _default_style_id(block), styles)
             target.add_rich_text_region(
                 xaml,
                 top=placement.region_top,

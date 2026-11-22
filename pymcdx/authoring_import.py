@@ -724,6 +724,9 @@ class _Region:
     width: float | None
 
 
+_FontKey = tuple[str, float, bool, bool, str]
+
+
 @dataclass(slots=True)
 class _Context:
     reader: OpcPackageReader
@@ -735,11 +738,23 @@ class _Context:
     images: list[tuple[Path, bytes]] = field(default_factory=list)
     unsupported: list[UnsupportedRegion] = field(default_factory=list)
     styles: dict[str, YamlMap] = field(default_factory=dict)
+    inferred_styles: dict[_FontKey, str] = field(default_factory=dict)
     heading_counters: list[int] = field(default_factory=lambda: [0] * 6)
 
 
 _STYLE_ATTRIBUTES = ("FontFamily", "FontSize", "FontWeight", "FontStyle", "Foreground")
 _PROFILE = profile_styles("engineering")
+_PROFILE_BY_FONT: dict[_FontKey, str] = {
+    (
+        token.font_family,
+        round(float(token.font_size_pt), 2),
+        token.bold,
+        token.italic,
+        token.color.upper(),
+    ): name
+    for name, token in _PROFILE.items()
+    if name not in {"half_body", "figure", "math"}
+}
 
 
 def _float(value: str | None) -> float | None:
@@ -960,6 +975,59 @@ def _indent(context: _Context, region: _Region, style: str | None) -> int:
     return max(0, min(4, round(left / grid)))
 
 
+def _font_key(attributes: dict[str, str]) -> _FontKey:
+    size_px = _float(attributes.get("FontSize"))
+    size_pt = round(size_px / PX_PER_PT, 2) if size_px is not None else 10.0
+    return (
+        attributes.get("FontFamily", "Arial"),
+        size_pt,
+        attributes.get("FontWeight") == "Bold",
+        attributes.get("FontStyle") == "Italic",
+        attributes.get("Foreground", "#FF000000").upper(),
+    )
+
+
+def _is_half_width(context: _Context, region: _Region) -> bool:
+    if region.width is None:
+        return False
+    half_column = (context.content_width_px - 2.0 * context.grid_px) / 2.0
+    return region.width <= half_column + 1.0
+
+
+def _inferred_style(context: _Context, attributes: dict[str, str], *, half_width: bool) -> str:
+    """Resolve a Run's semantic style from its WPF typography and box width."""
+
+    key = _font_key(attributes)
+    matched = _PROFILE_BY_FONT.get(key)
+    if matched is not None:
+        return "half_body" if matched == _BODY_STYLE and half_width else matched
+    existing = context.inferred_styles.get(key)
+    if existing is not None:
+        return existing
+    index = len(context.inferred_styles) + 1
+    while f"style_{index}" in _PROFILE or f"style_{index}" in context.styles:
+        index += 1
+    name = f"style_{index}"
+    context.inferred_styles[key] = name
+    return name
+
+
+def _infer_styles(context: _Context, region: _Region, paragraphs: list[list[_Piece]]) -> None:
+    """Fill piece styles from font attributes when XAML carries no custom style."""
+
+    half_width = _is_half_width(context, region)
+    for pieces in paragraphs:
+        for piece in pieces:
+            if piece.inline is not None:
+                continue
+            if piece.style is not None and piece.style != "Normal":
+                continue
+            if not (piece.text or "").strip():
+                piece.style = None
+                continue
+            piece.style = _inferred_style(context, piece.attributes, half_width=half_width)
+
+
 def _block_style(pieces: Sequence[_Piece], default: str) -> str | None:
     counts = Counter(
         p.style for p in pieces if p.inline is None and p.style and (p.text or "").strip()
@@ -1139,11 +1207,18 @@ def _text_region(context: _Context, region: _Region) -> YamlMap:
         if contents is None:
             raise _Unrepresentable("table")
         return contents
+    _infer_styles(context, region, paragraphs)
     heading = _heading(context, region, paragraphs)
     if heading is not None:
         return heading
     pieces = [p for pieces in paragraphs for p in pieces]
     style = _block_style(pieces, _BODY_STYLE)
+    if (
+        style is None
+        and _is_half_width(context, region)
+        and all(p.inline is not None or not (p.text or "").strip() for p in pieces)
+    ):
+        style = "half_body"
     block: YamlMap = {"kind": "text"}
     if style is not None:
         block["style"] = style

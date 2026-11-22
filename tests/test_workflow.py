@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import io
 import os
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 import anyio
+from lxml import etree
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.types import CallToolResult
@@ -188,3 +191,63 @@ async def _stdio_workflow(folder: Path) -> None:
 
 def test_stdio_public_workflow(tmp_path: Path) -> None:
     anyio.run(_stdio_workflow, tmp_path)
+
+
+def test_build_emits_prime7_compatible_metadata_and_xaml(tmp_path: Path) -> None:
+    spec = tmp_path / "prime7.yaml"
+    spec.write_text(
+        "schema_version: 1\n"
+        "document: {title: t}\n"
+        "worksheet:\n"
+        "  paper: A4\n"
+        "  orientation: portrait\n"
+        "  margins_mm: {left: 5, top: 40, right: 5, bottom: 12.5}\n"
+        "  grid: fine\n"
+        "blocks:\n"
+        "  - {kind: heading, level: 1, style: title, text: Example}\n"
+        '  - {kind: math, expression: "dB = 1"}\n'
+        "  - kind: text\n"
+        "    runs:\n"
+        '      - {kind: text, text: "x: "}\n'
+        '      - {kind: inline_math, expression: "B = 3 * dB", unit: m}\n',
+        encoding="utf-8",
+    )
+    sheet = tmp_path / "prime7.mcdx"
+    built = _cli("build", str(spec), str(sheet), cwd=tmp_path)
+    assert built.returncode == 0, built.stderr
+
+    ep_ns = "http://schemas.mathsoft.com/extended-properties"
+    wpf_ns = "http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    with zipfile.ZipFile(sheet) as package:
+        app = etree.fromstring(package.read("docProps/app.xml"))
+        assert app.findtext(f"{{{ep_ns}}}appVersion") == "7.0.0.0"
+        assert app.findtext(f"{{{ep_ns}}}engineVersion") == "7.0.0.30"
+        schemas = {
+            elem.get("name"): elem.get("version")
+            for elem in app.iter(f"{{{ep_ns}}}schemaProperties")
+        }
+        assert schemas["Math"] == "5.7.0"
+        assert schemas["Result"] == "1.5.1"
+
+        for name in package.namelist():
+            if name.endswith(".XamlPackage"):
+                with zipfile.ZipFile(io.BytesIO(package.read(name))) as inner:
+                    xaml = etree.fromstring(inner.read("Xaml/Document.xaml"))
+                for run in xaml.iter(f"{{{wpf_ns}}}Run"):
+                    assert "style" not in run.attrib
+
+        with zipfile.ZipFile(
+            io.BytesIO(package.read("mathcad/xaml/FlowDocument2.XamlPackage"))
+        ) as inner:
+            body_xaml = etree.fromstring(inner.read("Xaml/Document.xaml"))
+        body_runs = list(body_xaml.iter(f"{{{wpf_ns}}}Run"))
+        assert body_runs[-1].text == " "
+        assert dict(body_runs[-1].attrib) == {}
+
+    imported = tmp_path / "roundtrip.yaml"
+    rt = _cli("import-yaml", str(sheet), "-o", str(imported), cwd=tmp_path)
+    assert rt.returncode == 0, rt.stderr
+    text = imported.read_text(encoding="utf-8")
+    assert "kind: heading" in text
+    assert "style: title" in text
+    assert "kind: inline_math" in text

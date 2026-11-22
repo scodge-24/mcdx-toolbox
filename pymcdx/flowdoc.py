@@ -16,7 +16,6 @@ class FlowRun:
     """One styled WPF Run in a semantic paragraph."""
 
     text: str
-    style: str | None = None
     font_family: str | None = None
     font_size: float | None = None
     font_weight: str | None = None
@@ -125,7 +124,6 @@ class FlowDocumentGenerator:
             _put_if(para.attrib, "TextIndent", paragraph.text_indent)
             for run in paragraph.runs:
                 attrs: dict[str, str] = {}
-                _put_if(attrs, "style", run.style)
                 _put_if(attrs, "FontFamily", run.font_family)
                 _put_if(attrs, "FontSize", run.font_size)
                 _put_if(attrs, "FontWeight", run.font_weight)
