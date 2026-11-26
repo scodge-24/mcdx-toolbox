@@ -1,6 +1,6 @@
 {
   "name": "mcdx-toolbox",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Let your AI agent write, transcribe, read and visually check Mathcad Prime worksheets, with optional local Prime rendering.",
   "author": {
     "name": "Scott Hodge"
