@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import zipfile
+from importlib.metadata import version
 from pathlib import Path
 
 import anyio
@@ -37,6 +38,30 @@ def _cli(*args: str, cwd: Path) -> subprocess.CompletedProcess[str]:
         env={**os.environ, "PYTHONIOENCODING": "cp1252:strict"},
         check=False,
     )
+
+
+def test_cli_version(tmp_path: Path) -> None:
+    result = _cli("--version", cwd=tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == f"pymcdx {version('mcdx-toolbox')}"
+
+
+def test_cli_inspect_part_path(tmp_path: Path) -> None:
+    sheet = str(tmp_path / "basic.mcdx")
+    built = _cli("build", str(EXAMPLE), sheet, cwd=tmp_path)
+    assert built.returncode == 0, built.stderr
+
+    absolute = _cli("inspect", sheet, "--part", "/mathcad/result.xml", cwd=tmp_path)
+    relative = _cli("inspect", sheet, "--part", "mathcad/result.xml", cwd=tmp_path)
+    assert absolute.returncode == 0, absolute.stderr
+    assert relative.returncode == 0, relative.stderr
+    assert relative.stdout == absolute.stdout
+
+    missing = _cli("inspect", sheet, "--part", "mathcad/missing.xml", cwd=tmp_path)
+    assert missing.returncode == 1
+    assert "mathcad/missing.xml" in missing.stderr
+    assert len(missing.stderr.splitlines()) == 1
+    assert "Traceback" not in missing.stderr
 
 
 def test_cli_build_inspect_import_and_private_command_refusal(tmp_path: Path) -> None:
