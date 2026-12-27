@@ -30,6 +30,7 @@ import zipfile
 from collections import Counter
 from collections.abc import Generator, Mapping
 from dataclasses import dataclass
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import cast
 
@@ -267,8 +268,15 @@ def _inspect_part(path: Path, part_name: str):
         sys.exit(1)
     from pymcdx.opc import OpcPackageReader
 
+    if not part_name.startswith("/"):
+        part_name = f"/{part_name}"
+
     with OpcPackageReader(path) as reader:
-        data = reader.read_part(part_name)
+        try:
+            data = reader.read_part(part_name)
+        except (KeyError, ValueError) as exc:
+            print(f"Error: cannot read part {part_name!r}: {exc}", file=sys.stderr)
+            sys.exit(1)
 
         if part_name.endswith(".XamlPackage"):
             _print_xaml_package(data, part_name)
@@ -1935,6 +1943,10 @@ def make_parser():
         description="Inspect, extract, audit, and generate Mathcad Prime .mcdx files.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
+    package_version = "unknown"
+    with contextlib.suppress(PackageNotFoundError):
+        package_version = version("mcdx-toolbox")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {package_version}")
 
     subparsers = parser.add_subparsers(dest="command", help="Command to run")
 
