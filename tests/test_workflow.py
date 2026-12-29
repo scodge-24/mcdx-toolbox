@@ -65,6 +65,37 @@ def test_cli_build_inspect_import_and_private_command_refusal(tmp_path: Path) ->
     assert sheet.read_bytes() == before
 
 
+def test_cli_round_trips_keyword_if_and_check_verdict(tmp_path: Path) -> None:
+    source = tmp_path / "conditional.yaml"
+    source.write_text(
+        """\
+schema_version: 1
+document: {title: Conditional}
+worksheet:
+  paper: A4
+  orientation: portrait
+  margins_mm: {left: 5, top: 40, right: 5, bottom: 12.5}
+  grid: fine
+blocks:
+  - {kind: math, expression: "ratio = 0.6"}
+  - {kind: math, expression: "result = if_(ratio <= 1, 10, 20)"}
+  - {kind: check, label: Limit, utilisation: ratio}
+""",
+        encoding="utf-8",
+    )
+    sheet = tmp_path / "conditional.mcdx"
+    imported = tmp_path / "imported.yaml"
+    built = _cli("build", str(source), str(sheet), cwd=tmp_path)
+    assert built.returncode == 0, built.stderr
+    result = _cli("import-yaml", str(sheet), "-o", str(imported), cwd=tmp_path)
+    assert result.returncode == 0, result.stderr
+    text = imported.read_text(encoding="utf-8")
+    assert "result = if_(ratio <= 1, 10, 20)" in text
+    assert text.count("if_(") == 2  # The check's verdict is also a keyword call.
+    rebuilt = _cli("build", str(imported), str(tmp_path / "rebuilt.mcdx"), cwd=tmp_path)
+    assert rebuilt.returncode == 0, rebuilt.stderr
+
+
 def _structured(result: CallToolResult) -> dict[str, object]:
     assert not result.isError, result.content
     assert result.structuredContent is not None
