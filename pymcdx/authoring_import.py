@@ -398,6 +398,14 @@ def _apply(element: etree._Element) -> tuple[str, int]:
     if operator == "id":
         base, subscript = _id_parts(head)
         if (
+            base == "if"
+            and subscript is None
+            and head.get("labels") == "KEYWORD"
+            and len(operands) == 3
+        ):
+            # if_ lowers to a keyword call, not the program-level ml:if of a ternary.
+            return _call("if_", operands)
+        if (
             base == "floor"
             and subscript is None
             and head.get("labels") == "FUNCTION"
